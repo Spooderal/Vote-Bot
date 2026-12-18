@@ -1,13 +1,17 @@
+
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'dart:convert';
-import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-import 'package:translator/translator.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
 import 'map_page.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const MyApp());
 }
 
@@ -22,8 +26,6 @@ class MyApp extends StatelessWidget {
     );
   }
 }
-
-// ---------------- WEBVIEW PAGE ----------------
 
 class WebViewPage extends StatefulWidget {
   final String url;
@@ -54,15 +56,11 @@ class _WebViewPageState extends State<WebViewPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-      ),
+      appBar: AppBar(title: Text(widget.title)),
       body: WebViewWidget(controller: controller),
     );
   }
 }
-
-// ---------------- MAIN PAGE ----------------
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -72,21 +70,27 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final player = AudioPlayer();
-  final translator = GoogleTranslator();
+  static const FlutterSecureStorage secureStorage =
+      FlutterSecureStorage();
+
+  static const String apiKeyStorageName = 'earthmc_api_key';
+
+  final AudioPlayer player = AudioPlayer();
 
   Timer? dataTimer;
   Timer? countdownTimer;
 
   bool muted = false;
+  bool _isFetching = false;
+  bool _keyLoaded = false;
+
+  String? _apiKey;
   int? lastTriggeredValue;
 
-  String voteText = "Loading votes...";
-  String playerText = "Loading player count...";
-  String queueText = "Checking server status...";
-  String resetText = "Loading reset timers...";
-
-  String selectedLanguage = "en";
+  String voteText = 'Loading votes...';
+  String playerText = 'Loading player count...';
+  String queueText = 'Checking server status...';
+  String resetText = 'Loading reset timers...';
 
   final TextEditingController searchController =
       TextEditingController();
@@ -96,14 +100,12 @@ class _HomePageState extends State<HomePage> {
 
   List<String> currentOnlinePlayers = [];
 
-  Map<String, DateTime> lastSeen = {};
-
   @override
   void initState() {
     super.initState();
 
     dataTimer = Timer.periodic(
-      const Duration(seconds: 15),
+      const Duration(seconds: 20),
       (_) => fetchData(),
     );
 
@@ -112,132 +114,337 @@ class _HomePageState extends State<HomePage> {
       (_) => updateResetTimers(),
     );
 
-    fetchData();
+    loadApiKey();
     updateResetTimers();
   }
 
-  Future<String> tr(String text) async {
-    if (selectedLanguage == "en") {
-      return text;
-    }
+  // Load the API key saved securely on this device.
+  Future<void> loadApiKey() async {
+    try {
+      final savedKey = await secureStorage.read(
+        key: apiKeyStorageName,
+      );
 
-    final result = await translator.translate(
-      text,
-      to: selectedLanguage,
+      if (!mounted) return;
+
+      setState(() {
+        _apiKey = savedKey?.trim();
+        _keyLoaded = true;
+      });
+
+      if (_apiKey == null || _apiKey!.isEmpty) {
+        setState(() {
+          voteText = 'API key required';
+          playerText = '';
+          queueText = 'Tap the key icon above to add your EarthMC API key.';
+        });
+        return;
+      }
+
+      fetchData();
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _keyLoaded = true;
+        voteText = 'Could not load API key';
+        playerText = '';
+        queueText = e.toString();
+      });
+    }
+  }
+
+  // Open the local API key settings dialog.
+  Future<void> showApiKeyDialog() async {
+    final controller = TextEditingController(
+      text: _apiKey ?? '',
     );
 
-    return result.text;
+    bool obscureKey = true;
+
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('EarthMC API Key'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Enter your personal EarthMC API key below. '
+                    'It will be saved securely on this device.',
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: controller,
+                    obscureText: obscureKey,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(
+                      labelText: 'API key',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          obscureKey
+                              ? Icons.visibility
+                              : Icons.visibility_off,
+                        ),
+                        onPressed: () {
+                          setDialogState(() {
+                            obscureKey = !obscureKey;
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'To create a key, join EarthMC and run '
+                    '/api key create in Minecraft.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialogContext);
+                  },
+                  child: const Text('Cancel'),
+                ),
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialogContext, '');
+                  },
+                  child: const Text('Remove key'),
+                ),
+                ElevatedButton(
+                  onPressed: () {
+                    Navigator.pop(
+                      dialogContext,
+                      controller.text.trim(),
+                    );
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    controller.dispose();
+
+    // Cancel was pressed.
+    if (result == null || !mounted) return;
+
+    try {
+      if (result.isEmpty) {
+        // Remove the saved key.
+        await secureStorage.delete(
+          key: apiKeyStorageName,
+        );
+
+        if (!mounted) return;
+
+        setState(() {
+          _apiKey = null;
+          voteText = 'API key required';
+          playerText = '';
+          queueText =
+              'Tap the key icon above to add your EarthMC API key.';
+          currentOnlinePlayers.clear();
+          isOnline = null;
+        });
+
+        return;
+      }
+
+      // Save the new key securely on this device.
+      await secureStorage.write(
+        key: apiKeyStorageName,
+        value: result,
+      );
+
+      if (!mounted) return;
+
+      setState(() {
+        _apiKey = result;
+        voteText = 'Connecting to EarthMC...';
+        playerText = '';
+        queueText = 'Checking API key...';
+      });
+
+      await fetchData();
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save API key: $e'),
+        ),
+      );
+    }
+  }
+
+  // All EarthMC API requests go through this method.
+  // The saved API key is automatically attached.
+  Future<dynamic> getApiJson(Uri uri) async {
+    if (_apiKey == null || _apiKey!.isEmpty) {
+      throw Exception('No API key has been saved.');
+    }
+
+    final response = await http
+        .get(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $_apiKey',
+            'Accept': 'application/json',
+          },
+        )
+        .timeout(const Duration(seconds: 10));
+
+    if (response.statusCode == 401) {
+      throw Exception(
+        'EarthMC rejected your API key. Check that it is correct.',
+      );
+    }
+
+    if (response.statusCode == 429) {
+      throw Exception(
+        'EarthMC rate limit reached. Please wait before retrying.',
+      );
+    }
+
+    if (response.statusCode != 200) {
+      throw Exception(
+        'EarthMC API error: HTTP ${response.statusCode}',
+      );
+    }
+
+    try {
+      return jsonDecode(response.body);
+    } on FormatException {
+      throw Exception(
+        'EarthMC returned an invalid response. Please try again.',
+      );
+    }
   }
 
   Future<void> fetchData() async {
+    if (!_keyLoaded || _isFetching) return;
+
+    if (_apiKey == null || _apiKey!.isEmpty) {
+      if (!mounted) return;
+
+      setState(() {
+        voteText = 'API key required';
+        playerText = '';
+        queueText =
+            'Tap the key icon above to add your EarthMC API key.';
+      });
+      return;
+    }
+
+    _isFetching = true;
+
     try {
-      final res = await http.get(
-        Uri.parse("https://api.earthmc.net/v4/"),
-      ).timeout(const Duration(seconds: 5));
+      final dynamic data = await getApiJson(
+        Uri.parse('https://api.earthmc.net/v4/'),
+      );
 
-      final data = jsonDecode(res.body);
+      final dynamic onlineData = await getApiJson(
+        Uri.parse('https://api.earthmc.net/v4/online'),
+      );
 
-      await Future.delayed(const Duration(seconds: 2));
-
-      final onlineRes = await http.get(
-        Uri.parse("https://api.earthmc.net/v4/online"),
-      ).timeout(const Duration(seconds: 5));
-
-      final onlineData = jsonDecode(onlineRes.body);
-
-      final List players = onlineData["players"];
-
-      currentOnlinePlayers = [];
-
-      for (var p in players) {
-        currentOnlinePlayers.add(
-          p["name"].toString().toLowerCase(),
-        );
+      if (data is! Map ||
+          data['voteParty'] is! Map ||
+          data['stats'] is! Map) {
+        throw Exception('Unexpected response from EarthMC.');
       }
 
-      if (searchedPlayer != null) {
-        final name = searchedPlayer!.toLowerCase();
-        final online = currentOnlinePlayers.contains(name);
+      final List<dynamic> players =
+          onlineData is Map && onlineData['players'] is List
+              ? onlineData['players'] as List<dynamic>
+              : <dynamic>[];
 
-        isOnline = online;
+      final List<String> updatedOnlinePlayers = [];
 
-        if (online) {
-          lastSeen[name] = DateTime.now();
+      for (final p in players) {
+        if (p is Map && p['name'] != null) {
+          updatedOnlinePlayers.add(
+            p['name'].toString().toLowerCase(),
+          );
         }
       }
 
-      final remaining = data["voteParty"]["numRemaining"];
-      final onlinePlayers = data["stats"]["numOnlinePlayers"];
-      final maxPlayers = data["stats"]["maxPlayers"];
+      final voteParty = data['voteParty'] as Map;
+      final stats = data['stats'] as Map;
 
-      final slotsLeft = maxPlayers - onlinePlayers;
+      final int remaining =
+          (voteParty['numRemaining'] as num).toInt();
 
-      // SOUND ALERTS
+      final int onlinePlayers =
+          (stats['numOnlinePlayers'] as num).toInt();
+
+      final int maxPlayers =
+          (stats['maxPlayers'] as num).toInt();
+
+      final int slotsLeft = maxPlayers - onlinePlayers;
+
       if (!muted && lastTriggeredValue != remaining) {
-        if (remaining == 1000) {
-          await player.play(
-            AssetSource("sounds/1000.wav"),
-          );
-        } else if (remaining == 500) {
-          await player.play(
-            AssetSource("sounds/500.wav"),
-          );
-        } else if (remaining == 100) {
-          await player.play(
-            AssetSource("sounds/100.wav"),
-          );
-        } else if (remaining == 0) {
-          await player.play(
-            AssetSource("sounds/0.wav"),
-          );
+        try {
+          if (remaining == 1000) {
+            await player.play(AssetSource('sounds/1000.wav'));
+          } else if (remaining == 500) {
+            await player.play(AssetSource('sounds/500.wav'));
+          } else if (remaining == 100) {
+            await player.play(AssetSource('sounds/100.wav'));
+          } else if (remaining == 0) {
+            await player.play(AssetSource('sounds/0.wav'));
+          }
+        } catch (e) {
+          debugPrint('Sound playback error: $e');
         }
 
         lastTriggeredValue = remaining;
       }
 
-      final translatedVote =
-          await tr("Votes remaining: $remaining");
-
-      final translatedPlayers = await tr(
-        "Players online: $onlinePlayers / $maxPlayers",
-      );
-
-      final translatedQueue = slotsLeft > 0
-          ? await tr("$slotsLeft slots free")
-          : await tr(
-              "SERVER FULL / Queue likely active",
-            );
+      if (!mounted) return;
 
       setState(() {
-        voteText = translatedVote;
-        playerText = translatedPlayers;
-        queueText = translatedQueue;
+        currentOnlinePlayers = updatedOnlinePlayers;
+
+        if (searchedPlayer != null) {
+          isOnline = currentOnlinePlayers.contains(
+            searchedPlayer!.toLowerCase(),
+          );
+        }
+
+        voteText = 'Votes remaining: $remaining';
+        playerText = 'Players online: $onlinePlayers / $maxPlayers';
+
+        queueText = slotsLeft > 0
+            ? '$slotsLeft slots free'
+            : 'SERVER FULL / Queue likely active';
       });
+
     } catch (e) {
+      debugPrint('FETCH ERROR: $e');
+
+      if (!mounted) return;
+
       setState(() {
-        voteText = "Failed to load data";
-        playerText = "";
-        queueText = "$e";
+        voteText = 'API error';
+        playerText = '';
+        queueText = e.toString().replaceFirst('Exception: ', '');
       });
+    } finally {
+      _isFetching = false;
     }
-  }
-
-  void searchPlayer(String value) {
-    final name = value.trim();
-
-    if (name.isEmpty) return;
-
-    setState(() {
-      searchedPlayer = name;
-
-      isOnline = currentOnlinePlayers.contains(
-        name.toLowerCase(),
-      );
-
-      if (isOnline == true) {
-        lastSeen[name.toLowerCase()] = DateTime.now();
-      }
-    });
   }
 
   void updateResetTimers() {
@@ -258,31 +465,47 @@ class _HomePageState extends State<HomePage> {
     );
 
     if (now.isAfter(next1am)) {
-      next1am = next1am.add(
-        const Duration(days: 1),
-      );
+      next1am = next1am.add(const Duration(days: 1));
     }
 
     if (now.isAfter(next6am)) {
-      next6am = next6am.add(
-        const Duration(days: 1),
-      );
+      next6am = next6am.add(const Duration(days: 1));
     }
 
     String format(Duration d) {
-      String two(int n) =>
-          n.toString().padLeft(2, "0");
+      String two(int n) => n.toString().padLeft(2, '0');
 
-      return "${two(d.inHours)}:${two(d.inMinutes % 60)}:${two(d.inSeconds % 60)}";
+      return '${two(d.inHours)}:'
+          '${two(d.inMinutes % 60)}:'
+          '${two(d.inSeconds % 60)}';
     }
+
+    if (!mounted) return;
 
     setState(() {
       resetText =
-          "Vote resets:\n\n"
-          "minecraftservers.org → ${format(next1am.difference(now))}\n"
-          "minerank.com → ${format(next1am.difference(now))}\n"
-          "minecraft-mp.com → ${format(next6am.difference(now))}\n"
-          "topminecraftservers.org → ${format(next6am.difference(now))}";
+          'Vote resets:\n\n'
+          'minecraftservers.org → '
+          '${format(next1am.difference(now))}\n'
+          'minerank.com → '
+          '${format(next1am.difference(now))}\n'
+          'minecraft-mp.com → '
+          '${format(next6am.difference(now))}\n'
+          'topminecraftservers.org → '
+          '${format(next6am.difference(now))}';
+    });
+  }
+
+  void searchPlayer(String value) {
+    final name = value.trim();
+
+    if (name.isEmpty) return;
+
+    setState(() {
+      searchedPlayer = name;
+      isOnline = currentOnlinePlayers.contains(
+        name.toLowerCase(),
+      );
     });
   }
 
@@ -295,21 +518,17 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
-  String translatedWebUrl(String originalUrl) {
-    if (selectedLanguage == "en") {
-      return originalUrl;
-    }
-
-    return
-        "https://translate.google.com/translate?sl=auto&tl=$selectedLanguage&u=$originalUrl";
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text("EarthMC Unofficial App"),
+        title: const Text('EarthMC Unofficial App'),
         actions: [
+          IconButton(
+            tooltip: 'API key settings',
+            icon: const Icon(Icons.key),
+            onPressed: showApiKeyDialog,
+          ),
           IconButton(
             icon: const Icon(Icons.map),
             onPressed: () {
@@ -322,10 +541,9 @@ class _HomePageState extends State<HomePage> {
             },
           ),
           IconButton(
+            tooltip: muted ? 'Unmute sounds' : 'Mute sounds',
             icon: Icon(
-              muted
-                  ? Icons.volume_off
-                  : Icons.volume_up,
+              muted ? Icons.volume_off : Icons.volume_up,
             ),
             onPressed: () {
               setState(() {
@@ -335,52 +553,10 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
-
       body: SingleChildScrollView(
         child: Center(
           child: Column(
             children: [
-              const SizedBox(height: 20),
-
-              DropdownButton<String>(
-                value: selectedLanguage,
-                items: const [
-                  DropdownMenuItem(
-                    value: "en",
-                    child: Text("English"),
-                  ),
-                  DropdownMenuItem(
-                    value: "fr",
-                    child: Text("Français"),
-                  ),
-                  DropdownMenuItem(
-                    value: "de",
-                    child: Text("Deutsch"),
-                  ),
-                  DropdownMenuItem(
-                    value: "es",
-                    child: Text("Español"),
-                  ),
-                  DropdownMenuItem(
-                    value: "tr",
-                    child: Text("Türkçe"),
-                  ),
-                  DropdownMenuItem(
-                    value: "ja",
-                    child: Text("日本語"),
-                  ),
-                ],
-                onChanged: (value) async {
-                  if (value == null) return;
-
-                  setState(() {
-                    selectedLanguage = value;
-                  });
-
-                  fetchData();
-                },
-              ),
-
               const SizedBox(height: 20),
 
               Text(
@@ -394,8 +570,21 @@ class _HomePageState extends State<HomePage> {
 
               const SizedBox(height: 20),
 
-              Text(playerText),
-              Text(queueText),
+              Text(
+                playerText,
+                textAlign: TextAlign.center,
+              ),
+
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
+                ),
+                child: Text(
+                  queueText,
+                  textAlign: TextAlign.center,
+                ),
+              ),
 
               const SizedBox(height: 20),
 
@@ -413,7 +602,7 @@ class _HomePageState extends State<HomePage> {
                 child: TextField(
                   controller: searchController,
                   decoration: const InputDecoration(
-                    labelText: "Search player",
+                    labelText: 'Search player',
                     border: OutlineInputBorder(),
                   ),
                   onSubmitted: searchPlayer,
@@ -424,54 +613,41 @@ class _HomePageState extends State<HomePage> {
 
               if (searchedPlayer != null)
                 Text(
-                  isOnline == true
-                      ? "🟢 $searchedPlayer is ONLINE"
-                      : "🔴 $searchedPlayer is OFFLINE",
-                  style: const TextStyle(
-                    fontSize: 20,
-                  ),
+                  isOnline == null
+                      ? '$searchedPlayer status unknown'
+                      : isOnline == true
+                          ? '🟢 $searchedPlayer is ONLINE'
+                          : '🔴 $searchedPlayer is OFFLINE',
+                  style: const TextStyle(fontSize: 20),
                 ),
 
               const SizedBox(height: 25),
 
               Row(
-                mainAxisAlignment:
-                    MainAxisAlignment.center,
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   ElevatedButton(
                     onPressed: () {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (_) => WebViewPage(
-                            url: translatedWebUrl(
-                              "https://earthmc.net/docs/rules",
-                            ),
-                            title: "Rules",
-                          ),
+                          builder: (_) => const _RulesPage(),
                         ),
                       );
                     },
-                    child: const Text("Rules"),
+                    child: const Text('Rules'),
                   ),
-
                   const SizedBox(width: 15),
-
                   ElevatedButton(
                     onPressed: () {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (_) => WebViewPage(
-                            url: translatedWebUrl(
-                              "https://earthmc.net/docs",
-                            ),
-                            title: "Docs",
-                          ),
+                          builder: (_) => const _DocsPage(),
                         ),
                       );
                     },
-                    child: const Text("Docs"),
+                    child: const Text('Docs'),
                   ),
                 ],
               ),
@@ -481,6 +657,30 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _RulesPage extends StatelessWidget {
+  const _RulesPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return const WebViewPage(
+      url: 'https://earthmc.net/docs/rules',
+      title: 'Rules',
+    );
+  }
+}
+
+class _DocsPage extends StatelessWidget {
+  const _DocsPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return const WebViewPage(
+      url: 'https://earthmc.net/docs',
+      title: 'Docs',
     );
   }
 }
