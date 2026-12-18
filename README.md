@@ -2,7 +2,7 @@ A statistics app for EarthMC coded with the help of ChatGPT (yes it's AI generat
 
 The_Swan_Gamer
 
-For an API key do /api key create in Chat (NEVER SHARE THE API KEY WITH PEOPLE IT CAN GET YOU HACKED)
+For an API key do /api key create in Chat (NEVER SHARE THE API KEY WITH PEOPLE IT CAN GET YOU HACKED AND THE KEY YOU PASTE IN STAYS ON YOUR DEVICE)
 
 https://drive.google.com/file/d/1YfR9QbIXnCpdjTcNfyg-BqQh8Q7AQz1j/view?usp=sharing Previous Version
 
