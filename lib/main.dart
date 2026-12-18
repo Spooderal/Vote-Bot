@@ -27,6 +27,7 @@ class MyApp extends StatelessWidget {
   }
 }
 
+// IN-APP WEB PAGE
 class WebViewPage extends StatefulWidget {
   final String url;
   final String title;
@@ -56,12 +57,15 @@ class _WebViewPageState extends State<WebViewPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(
+        title: Text(widget.title),
+      ),
       body: WebViewWidget(controller: controller),
     );
   }
 }
 
+// HOME PAGE
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -118,7 +122,7 @@ class _HomePageState extends State<HomePage> {
     updateResetTimers();
   }
 
-  // Load the API key saved securely on this device.
+  // LOAD SAVED API KEY
   Future<void> loadApiKey() async {
     try {
       final savedKey = await secureStorage.read(
@@ -136,7 +140,8 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           voteText = 'API key required';
           playerText = '';
-          queueText = 'Tap the key icon above to add your EarthMC API key.';
+          queueText =
+              'Tap the key icon above to add your EarthMC API key.';
         });
         return;
       }
@@ -154,7 +159,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  // Open the local API key settings dialog.
+  // API KEY SETTINGS
   Future<void> showApiKeyDialog() async {
     final controller = TextEditingController(
       text: _apiKey ?? '',
@@ -173,7 +178,7 @@ class _HomePageState extends State<HomePage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text(
-                    'Enter your personal EarthMC API key below. '
+                    'Enter your personal EarthMC API key. '
                     'It will be saved securely on this device.',
                   ),
                   const SizedBox(height: 16),
@@ -201,8 +206,8 @@ class _HomePageState extends State<HomePage> {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'To create a key, join EarthMC and run '
-                    '/api key create in Minecraft.',
+                    'Create your key in Minecraft using '
+                    '/api key create.',
                     style: TextStyle(fontSize: 12),
                   ),
                 ],
@@ -238,12 +243,10 @@ class _HomePageState extends State<HomePage> {
 
     controller.dispose();
 
-    // Cancel was pressed.
     if (result == null || !mounted) return;
 
     try {
       if (result.isEmpty) {
-        // Remove the saved key.
         await secureStorage.delete(
           key: apiKeyStorageName,
         );
@@ -263,7 +266,6 @@ class _HomePageState extends State<HomePage> {
         return;
       }
 
-      // Save the new key securely on this device.
       await secureStorage.write(
         key: apiKeyStorageName,
         value: result,
@@ -290,8 +292,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  // All EarthMC API requests go through this method.
-  // The saved API key is automatically attached.
+  // API REQUEST WITH AUTHENTICATION
   Future<dynamic> getApiJson(Uri uri) async {
     if (_apiKey == null || _apiKey!.isEmpty) {
       throw Exception('No API key has been saved.');
@@ -315,7 +316,7 @@ class _HomePageState extends State<HomePage> {
 
     if (response.statusCode == 429) {
       throw Exception(
-        'EarthMC rate limit reached. Please wait before retrying.',
+        'EarthMC rate limit reached. Please wait.',
       );
     }
 
@@ -329,11 +330,12 @@ class _HomePageState extends State<HomePage> {
       return jsonDecode(response.body);
     } on FormatException {
       throw Exception(
-        'EarthMC returned an invalid response. Please try again.',
+        'EarthMC returned an invalid response.',
       );
     }
   }
 
+  // FETCH EARTHMC DATA
   Future<void> fetchData() async {
     if (!_keyLoaded || _isFetching) return;
 
@@ -346,6 +348,7 @@ class _HomePageState extends State<HomePage> {
         queueText =
             'Tap the key icon above to add your EarthMC API key.';
       });
+
       return;
     }
 
@@ -398,13 +401,21 @@ class _HomePageState extends State<HomePage> {
       if (!muted && lastTriggeredValue != remaining) {
         try {
           if (remaining == 1000) {
-            await player.play(AssetSource('sounds/1000.wav'));
+            await player.play(
+              AssetSource('sounds/1000.wav'),
+            );
           } else if (remaining == 500) {
-            await player.play(AssetSource('sounds/500.wav'));
+            await player.play(
+              AssetSource('sounds/500.wav'),
+            );
           } else if (remaining == 100) {
-            await player.play(AssetSource('sounds/100.wav'));
+            await player.play(
+              AssetSource('sounds/100.wav'),
+            );
           } else if (remaining == 0) {
-            await player.play(AssetSource('sounds/0.wav'));
+            await player.play(
+              AssetSource('sounds/0.wav'),
+            );
           }
         } catch (e) {
           debugPrint('Sound playback error: $e');
@@ -425,13 +436,14 @@ class _HomePageState extends State<HomePage> {
         }
 
         voteText = 'Votes remaining: $remaining';
-        playerText = 'Players online: $onlinePlayers / $maxPlayers';
+
+        playerText =
+            'Players online: $onlinePlayers / $maxPlayers';
 
         queueText = slotsLeft > 0
             ? '$slotsLeft slots free'
             : 'SERVER FULL / Queue likely active';
       });
-
     } catch (e) {
       debugPrint('FETCH ERROR: $e');
 
@@ -440,37 +452,25 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         voteText = 'API error';
         playerText = '';
-        queueText = e.toString().replaceFirst('Exception: ', '');
+        queueText =
+            e.toString().replaceFirst('Exception: ', '');
       });
     } finally {
       _isFetching = false;
     }
   }
 
+  // UTC VOTE RESET COUNTDOWN
   void updateResetTimers() {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc();
 
-    DateTime next1am = DateTime(
+    final nextReset = DateTime.utc(
       now.year,
       now.month,
-      now.day,
-      1,
+      now.day + 1,
     );
 
-    DateTime next6am = DateTime(
-      now.year,
-      now.month,
-      now.day,
-      6,
-    );
-
-    if (now.isAfter(next1am)) {
-      next1am = next1am.add(const Duration(days: 1));
-    }
-
-    if (now.isAfter(next6am)) {
-      next6am = next6am.add(const Duration(days: 1));
-    }
+    final remaining = nextReset.difference(now);
 
     String format(Duration d) {
       String two(int n) => n.toString().padLeft(2, '0');
@@ -484,18 +484,12 @@ class _HomePageState extends State<HomePage> {
 
     setState(() {
       resetText =
-          'Vote resets:\n\n'
-          'minecraftservers.org → '
-          '${format(next1am.difference(now))}\n'
-          'minerank.com → '
-          '${format(next1am.difference(now))}\n'
-          'minecraft-mp.com → '
-          '${format(next6am.difference(now))}\n'
-          'topminecraftservers.org → '
-          '${format(next6am.difference(now))}';
+          'Vote resets (approximately midnight UTC):\n\n'
+          'All three links → ${format(remaining)}';
     });
   }
 
+  // PLAYER SEARCH
   void searchPlayer(String value) {
     final name = value.trim();
 
@@ -503,10 +497,53 @@ class _HomePageState extends State<HomePage> {
 
     setState(() {
       searchedPlayer = name;
+
       isOnline = currentOnlinePlayers.contains(
         name.toLowerCase(),
       );
     });
+  }
+
+  // OPEN VOTING PAGE INSIDE APP
+  void openVotePage(String url, String title) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => WebViewPage(
+          url: url,
+          title: title,
+        ),
+      ),
+    );
+  }
+
+  // VOTING LINK CARD
+  Widget voteLinkCard({
+    required String title,
+    required String url,
+    required String subtitle,
+  }) {
+    return Card(
+      margin: const EdgeInsets.symmetric(
+        horizontal: 20,
+        vertical: 5,
+      ),
+      child: ListTile(
+        leading: const Icon(
+          Icons.how_to_vote,
+          size: 28,
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        subtitle: Text(subtitle),
+        trailing: const Icon(Icons.open_in_new),
+        onTap: () => openVotePage(url, title),
+      ),
+    );
   }
 
   @override
@@ -518,6 +555,7 @@ class _HomePageState extends State<HomePage> {
     super.dispose();
   }
 
+  // MAIN APP INTERFACE
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -530,6 +568,7 @@ class _HomePageState extends State<HomePage> {
             onPressed: showApiKeyDialog,
           ),
           IconButton(
+            tooltip: 'Map',
             icon: const Icon(Icons.map),
             onPressed: () {
               Navigator.push(
@@ -553,6 +592,7 @@ class _HomePageState extends State<HomePage> {
           ),
         ],
       ),
+
       body: SingleChildScrollView(
         child: Center(
           child: Column(
@@ -595,6 +635,84 @@ class _HomePageState extends State<HomePage> {
 
               const SizedBox(height: 25),
 
+              // VOTING SECTION
+              const Text(
+                'Vote for EarthMC',
+                style: TextStyle(
+                  fontSize: 23,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+
+              const SizedBox(height: 5),
+
+              const Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 25,
+                ),
+                child: Text(
+                  'Vote on all three websites to earn '
+                  'your daily gold crates!',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+
+              const SizedBox(height: 10),
+
+              voteLinkCard(
+                title: 'MinecraftServers.org',
+                subtitle: 'Vote for EarthMC',
+                url: 'https://minecraftservers.org/vote/383495',
+              ),
+
+              voteLinkCard(
+                title: 'Minecraft-MP.com',
+                subtitle: 'Vote for EarthMC',
+                url: 'https://minecraft-mp.com/server/332214/vote/',
+              ),
+
+              voteLinkCard(
+                title: 'Minerank',
+                subtitle: 'Vote for EarthMC',
+                url: 'https://www.minerank.com/earthmc/vote',
+              ),
+
+              // VOTE DISCLAIMER
+              Card(
+                color: Theme.of(context)
+                    .colorScheme
+                    .surfaceContainerHighest,
+                margin: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 10,
+                ),
+                child: const Padding(
+                  padding: EdgeInsets.all(14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'IMPORTANT: You must be online on '
+                          'the EarthMC server when voting to '
+                          'receive your gold crate. Make sure '
+                          'you are in-game before submitting '
+                          'your votes!',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 25),
+
+              // PLAYER SEARCH
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 20,
@@ -604,6 +722,7 @@ class _HomePageState extends State<HomePage> {
                   decoration: const InputDecoration(
                     labelText: 'Search player',
                     border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.search),
                   ),
                   onSubmitted: searchPlayer,
                 ),
@@ -623,28 +742,27 @@ class _HomePageState extends State<HomePage> {
 
               const SizedBox(height: 25),
 
+              // RULES AND DOCS
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   ElevatedButton(
                     onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const _RulesPage(),
-                        ),
+                      openVotePage(
+                        'https://earthmc.net/docs/rules',
+                        'Rules',
                       );
                     },
                     child: const Text('Rules'),
                   ),
+
                   const SizedBox(width: 15),
+
                   ElevatedButton(
                     onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const _DocsPage(),
-                        ),
+                      openVotePage(
+                        'https://earthmc.net/docs',
+                        'Docs',
                       );
                     },
                     child: const Text('Docs'),
@@ -661,26 +779,3 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-class _RulesPage extends StatelessWidget {
-  const _RulesPage();
-
-  @override
-  Widget build(BuildContext context) {
-    return const WebViewPage(
-      url: 'https://earthmc.net/docs/rules',
-      title: 'Rules',
-    );
-  }
-}
-
-class _DocsPage extends StatelessWidget {
-  const _DocsPage();
-
-  @override
-  Widget build(BuildContext context) {
-    return const WebViewPage(
-      url: 'https://earthmc.net/docs',
-      title: 'Docs',
-    );
-  }
-}
